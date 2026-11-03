@@ -1,7 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule, formatDate } from '@angular/common';
 import { FormBuilder, FormGroup, Validators, ReactiveFormsModule, FormsModule } from '@angular/forms';
-import { ProductService, ProductDto, CreateProductRequest, CreateBatchRequest, StockMovementDto } from '../../core/services/product.service';
+import { ProductService, ProductDto, CreateProductRequest, CreateBatchRequest, StockMovementDto, StockReportItem } from '../../core/services/product.service';
 import { AuthService } from '../../core/services/auth.service';
 import { OrderService, OrderDto } from '../../core/services/order.service';
 import { MedicineReportExportService, MedicineReportRow } from './medicine-report-export.service';
@@ -607,6 +607,7 @@ const DOSAGE_FORMS = ['Viên nén','Viên nang','Viên sủi','Siro','Dung dịc
 
         <p style="font-size:11px;">Nhập gồm nhập hàng, hoàn kho và điều chỉnh tăng; xuất gồm bán hàng và điều chỉnh giảm.</p>
         <p *ngIf="stockCoverage" style="font-size:11px;">Sổ kho được ghi nhận từ {{ stockCoverage | date:'dd/MM/yyyy HH:mm' }}; số dư chuyển đổi cần đối chiếu kiểm kê.</p>
+        <p *ngIf="legacyReportNote" style="font-size:11px; font-weight:bold;">{{ legacyReportNote }}</p>
         <!-- Report Table -->
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 11px;">
           <thead>
@@ -780,7 +781,7 @@ export class ProductsComponent implements OnInit {
   reportFormat: 'xlsx' | 'pdf' = 'xlsx';
   isExportingReport = false;
   reportItems: MedicineReportRow[] = [];
-  totalReportValues = {
+  totalReportValues: { importQtyPrice: number | null; importPriceSum: number; sellingPriceSum: number; profitSum: number; totalStockPrice: number | null } = {
     importQtyPrice: 0,
     importPriceSum: 0,
     sellingPriceSum: 0,
@@ -810,6 +811,7 @@ export class ProductsComponent implements OnInit {
   stockHistory: StockMovementDto[] = [];
   stockHistoryBatch = '';
   stockCoverage = '';
+  legacyReportNote = '';
   private receiptRequestId = '';
   private receiptFingerprint = '';
 
@@ -1136,6 +1138,10 @@ export class ProductsComponent implements OnInit {
     this.svc.getStockReport(this.reportStartDate, this.reportEndDate).subscribe({
       next: (report) => {
         this.stockCoverage = report.coverageStart || '';
+        this.legacyReportNote = '';
+        if (report.hasLegacyPeriod) {
+          this.legacyReportNote = 'Kỳ trước khi mở sổ: doanh số theo đơn cũ; đơn hủy cũ không rõ thời điểm loại khỏi báo cáo. Tồn đầu, nhập và tiền nhập không đủ dữ liệu; ô trống là chưa xác định. Giá hiển thị là giá hiện tại.';
+        }
         this.reportItems = report.items.map((item, index) => ({
           stt: index + 1,
           name: item.name,
@@ -1145,7 +1151,7 @@ export class ProductsComponent implements OnInit {
           importPrice: item.importPrice,
           sellingPrice: item.sellingPrice,
           tonDau: item.openingQuantity,
-          nhap: item.receivedQuantity + item.returnedQuantity + Math.max(0, item.adjustedQuantity),
+          nhap: this.reportReceipt(item),
           xuat: item.soldQuantity + Math.max(0, -item.adjustedQuantity),
           tonCuoi: item.closingQuantity,
           tienNhapThang: item.receiptAmount,
@@ -1157,12 +1163,18 @@ export class ProductsComponent implements OnInit {
 
         // Calculate totals
         this.totalReportValues = {
-          importQtyPrice: this.reportItems.reduce((acc, item) => acc + item.tienNhapThang, 0),
+          importQtyPrice: this.reportItems.reduce((acc, item) => acc + (item.tienNhapThang ?? 0), 0),
           importPriceSum: this.reportItems.reduce((acc, item) => acc + item.thanhTienNhap, 0),
           sellingPriceSum: this.reportItems.reduce((acc, item) => acc + item.thanhTienBan, 0),
           profitSum: this.reportItems.reduce((acc, item) => acc + item.lai, 0),
-          totalStockPrice: this.reportItems.reduce((acc, item) => acc + item.tienTon, 0)
+          totalStockPrice: this.reportItems.reduce((acc, item) => acc + (item.tienTon ?? 0), 0)
         };
+        if (report.hasLegacyPeriod) {
+          this.totalReportValues.importQtyPrice = null;
+          if (this.reportItems.length === 0 || this.reportItems.some(item => item.tienTon === null)) {
+            this.totalReportValues.totalStockPrice = null;
+          }
+        }
 
         if (this.reportFormat === 'xlsx') {
           this.downloadReportXlsx();
@@ -1178,9 +1190,16 @@ export class ProductsComponent implements OnInit {
     });
   }
 
+  reportReceipt(item: StockReportItem): number | null {
+    if (item.receivedQuantity === null) {
+      return null;
+    }
+    return item.receivedQuantity + item.returnedQuantity + Math.max(0, item.adjustedQuantity);
+  }
+
   async downloadReportXlsx(): Promise<void> {
     try {
-      await this.reportExport.download(this.reportItems, this.reportStartDate, this.reportEndDate);
+      await this.reportExport.download(this.reportItems, this.reportStartDate, this.reportEndDate, this.legacyReportNote);
       this.showReportModal = false;
     } catch {
       alert('Không thể tạo file Excel. Vui lòng thử xuất báo cáo lại.');

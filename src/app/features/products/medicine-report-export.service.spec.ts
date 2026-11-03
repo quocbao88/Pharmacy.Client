@@ -70,6 +70,23 @@ describe('Medicine report XLSX export', () => {
     expect(sheet.getCell('P4').value).toBe(0);
   });
 
+  it('preserves unknown historical stock and the warning in the XLSX file', async () => {
+    item.tonDau = null;
+    item.nhap = null;
+    item.tonCuoi = null;
+    item.tienNhapThang = null;
+    item.tienTon = null;
+    const workbook = await service.buildWorkbook([item], '2026-07-01', '2026-07-31', 'Dữ liệu cũ chưa xác định');
+    const loaded = new Workbook();
+    await loaded.xlsx.load(await workbook.xlsx.writeBuffer());
+    const sheet = loaded.worksheets[0];
+    expect(sheet.getCell('A2').value).toBe('Dữ liệu cũ chưa xác định');
+    for (const cell of ['H4', 'I4', 'K4', 'L4', 'P4', 'L5', 'P5']) {
+      expect(sheet.getCell(cell).value).toBeNull();
+    }
+    expect(sheet.getCell('J4').value).toBe(16);
+  });
+
   it('keeps missing dates and formula-like user content as literal text', async () => {
     item.name = '=1+1';
     item.batchNumber = '+000123';

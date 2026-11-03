@@ -9,21 +9,21 @@ export interface MedicineReportRow {
   unit: string;
   importPrice: number;
   sellingPrice: number;
-  tonDau: number;
-  nhap: number;
+  tonDau: number | null;
+  nhap: number | null;
   xuat: number;
-  tonCuoi: number;
-  tienNhapThang: number;
+  tonCuoi: number | null;
+  tienNhapThang: number | null;
   thanhTienNhap: number;
   thanhTienBan: number;
   lai: number;
-  tienTon: number;
+  tienTon: number | null;
 }
 
 @Injectable({ providedIn: 'root' })
 export class MedicineReportExportService {
-  async download(rows: MedicineReportRow[], startDate: string, endDate: string): Promise<void> {
-    const workbook = await this.buildWorkbook(rows, startDate, endDate);
+  async download(rows: MedicineReportRow[], startDate: string, endDate: string, note = ''): Promise<void> {
+    const workbook = await this.buildWorkbook(rows, startDate, endDate, note);
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([new Uint8Array(buffer)], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -43,7 +43,7 @@ export class MedicineReportExportService {
     }
   }
 
-  async buildWorkbook(rows: MedicineReportRow[], startDate: string, endDate: string): Promise<Workbook> {
+  async buildWorkbook(rows: MedicineReportRow[], startDate: string, endDate: string, note = ''): Promise<Workbook> {
     // ExcelJS is loaded only for Excel exports; the normal application stays small.
     const { default: excel } = await import('exceljs');
     const workbook = new excel.Workbook();
@@ -60,12 +60,16 @@ export class MedicineReportExportService {
     });
 
     this.writeHeader(sheet, startDate, endDate);
+    if (note) {
+      sheet.getCell('A2').value = note;
+      sheet.getRow(2).height = 42;
+    }
 
     for (const item of rows) {
       this.writeRow(sheet, item);
     }
 
-    this.writeTotals(sheet, rows);
+    this.writeTotals(sheet, rows, note);
     this.writeSignatures(sheet, rows.length + 6);
     sheet.pageSetup.printArea = `A1:P${rows.length + 11}`;
 
@@ -135,15 +139,15 @@ export class MedicineReportExportService {
     }
   }
 
-  private writeTotals(sheet: Worksheet, rows: MedicineReportRow[]): void {
+  private writeTotals(sheet: Worksheet, rows: MedicineReportRow[], note: string): void {
     const total = sheet.addRow([]);
     total.getCell(2).value = 'Tổng cộng';
     const amounts = [
-      rows.reduce((sum, item) => sum + item.tienNhapThang, 0),
+      rows.reduce((sum, item) => sum + (item.tienNhapThang ?? 0), 0),
       rows.reduce((sum, item) => sum + item.thanhTienNhap, 0),
       rows.reduce((sum, item) => sum + item.thanhTienBan, 0),
       rows.reduce((sum, item) => sum + item.lai, 0),
-      rows.reduce((sum, item) => sum + item.tienTon, 0)
+      rows.reduce((sum, item) => sum + (item.tienTon ?? 0), 0)
     ];
 
     for (let column = 1; column <= 16; column++) {
@@ -153,6 +157,10 @@ export class MedicineReportExportService {
       cell.border = this.tableBorder();
       cell.numFmt = '#,##0';
       if (column >= 12) {
+        if ((column === 12 && (note || rows.some(item => item.tienNhapThang === null))) ||
+            (column === 16 && ((note && rows.length === 0) || rows.some(item => item.tienTon === null)))) {
+          continue;
+        }
         cell.value = 0;
         if (rows.length > 0) {
           const letter = sheet.getColumn(column).letter;

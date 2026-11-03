@@ -62,7 +62,7 @@ describe('Service medicine report batch columns', () => {
     const row = component.reportItems[0];
     expect(row.batchNumber).toBe('090526');
     expect(row.expirationDate).toBe('06/09/2031');
-    expect(row.tonDau + row.nhap - row.xuat).toBe(row.tonCuoi);
+    expect((row.tonDau ?? 0) + (row.nhap ?? 0) - row.xuat).toBe(row.tonCuoi ?? 0);
     expect(row.tonCuoi).toBe(20);
     expect(row.thanhTienBan).toBe(36000);
     expect(component.totalReportValues.totalStockPrice).toBe(24000);
@@ -100,8 +100,25 @@ describe('Service medicine report batch columns', () => {
     product.batches = [batch('000123', '2031-07-01T00:00:00Z')];
     component.generateReportData();
     await Promise.resolve();
-    expect(exporter.download).toHaveBeenCalledWith(component.reportItems, '2026-07-01', '2026-07-31');
+    expect(exporter.download).toHaveBeenCalledWith(component.reportItems, '2026-07-01', '2026-07-31', '');
     expect(component.isExportingReport).toBeFalse();
+  });
+
+  it('leaves unknown historical stock blank and includes a warning in the export', async () => {
+    const report = stockReport();
+    report.hasLegacyPeriod = true;
+    report.items[0].openingQuantity = null;
+    report.items[0].receivedQuantity = null;
+    report.items[0].closingQuantity = null;
+    report.items[0].receiptAmount = null;
+    report.items[0].closingValue = null;
+    products.getStockReport.and.returnValue(of(report));
+    component.generateReportData();
+    await Promise.resolve();
+    expect(component.reportItems[0].tonDau).toBeNull();
+    expect(component.reportItems[0].nhap).toBeNull();
+    expect(component.totalReportValues.totalStockPrice).toBeNull();
+    expect(exporter.download).toHaveBeenCalledWith(component.reportItems, '2026-07-01', '2026-07-31', jasmine.stringMatching('chưa xác định'));
   });
 
   it('keeps the dialog open and resets export state after an Excel export failure', async () => {

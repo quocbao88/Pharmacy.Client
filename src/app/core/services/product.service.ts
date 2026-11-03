@@ -86,20 +86,21 @@ export interface StockReportItem {
   expirationDate: string;
   importPrice: number;
   sellingPrice: number;
-  openingQuantity: number;
-  receivedQuantity: number;
+  openingQuantity: number | null;
+  receivedQuantity: number | null;
   soldQuantity: number;
   returnedQuantity: number;
   adjustedQuantity: number;
-  closingQuantity: number;
-  receiptAmount: number;
+  closingQuantity: number | null;
+  receiptAmount: number | null;
   costAmount: number;
   revenueAmount: number;
-  closingValue: number;
+  closingValue: number | null;
 }
 
 export interface StockReport {
   coverageStart: string | null;
+  hasLegacyPeriod?: boolean;
   items: StockReportItem[];
 }
 
