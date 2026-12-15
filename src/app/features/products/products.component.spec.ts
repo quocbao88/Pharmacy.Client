@@ -1,6 +1,6 @@
 import { FormBuilder } from '@angular/forms';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ProductsComponent } from './products.component';
 import { MedicineReportExportService } from './medicine-report-export.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -35,7 +35,7 @@ describe('Service medicine report batch columns', () => {
   }
 
   beforeEach(() => {
-    products = jasmine.createSpyObj<ProductService>('ProductService', ['getAll', 'getAlerts', 'getStockReport', 'adjustStock', 'getBatches', 'getStockHistory']);
+    products = jasmine.createSpyObj<ProductService>('ProductService', ['getAll', 'getAlerts', 'getStockReport', 'adjustStock', 'getBatches', 'getStockHistory', 'renameBatch', 'getProductHistory', 'getProductAuditLogs']);
     products.getAlerts.and.returnValue(of({ lowStockProducts: [], expiringBatches: [] }));
     auth = jasmine.createSpyObj<AuthService>('AuthService', ['isAdmin']);
     auth.isAdmin.and.returnValue(true);
@@ -204,7 +204,79 @@ describe('Service medicine report batch columns', () => {
     component.adjustmentReason = '';
     component.saveEditBatch(batch('LOT', '2031-07-01T00:00:00Z'));
     expect(products.adjustStock).not.toHaveBeenCalled();
-    expect(component.adjustmentError).toBeTruthy();
+    expect(component.batchEditError).toBeTruthy();
+  });
+
+  it('renames the lot through the dedicated API and refreshes its audit without adjusting stock', () => {
+    const original = batch('WRONG', '2031-07-01T00:00:00Z');
+    original.currentQuantity = 31;
+    const corrected = { ...original, batchNumber: '000123' };
+    products.renameBatch.and.returnValue(of(corrected));
+    products.getBatches.and.returnValue(of([corrected]));
+    products.getProductHistory.and.returnValue(of([]));
+    products.getProductAuditLogs.and.returnValue(of([{ action: 'Sửa số lô' }]));
+    spyOn(component, 'load');
+    component.stockHistoryBatch = original.batchNumber;
+    component.startRenameBatch(original);
+    component.editBatchNumber = ' 000123 ';
+    component.saveEditBatch(original);
+    expect(products.renameBatch).toHaveBeenCalledOnceWith(original.id, '000123', 'WRONG');
+    expect(products.adjustStock).not.toHaveBeenCalled();
+    expect(original.currentQuantity).toBe(31);
+    expect(component.editingBatchId).toBeNull();
+    expect(component.auditLogsList[0].action).toBe('Sửa số lô');
+    expect(component.stockHistoryBatch).toBe('000123');
+    expect(products.getProductHistory).toHaveBeenCalledWith(original.productId);
+  });
+
+  it('rejects blank, unchanged and overlong lot numbers before saving', () => {
+    const original = batch('WRONG', '2031-07-01T00:00:00Z');
+    component.startRenameBatch(original);
+    for (const number of ['', '   ', 'WRONG', 'x'.repeat(101)]) {
+      component.editBatchNumber = number;
+      component.saveEditBatch(original);
+      expect(component.batchEditError).toBeTruthy();
+    }
+    expect(products.renameBatch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the editor open and displays a rejected correction', () => {
+    const original = batch('WRONG', '2031-07-01T00:00:00Z');
+    products.renameBatch.and.returnValue(throwError(() => ({ error: { error: 'Số lô đã tồn tại.' } })));
+    component.startRenameBatch(original);
+    component.editBatchNumber = 'DUPLICATE';
+    component.saveEditBatch(original);
+    expect(component.batchEditSaving).toBeFalse();
+    expect(component.editingBatchId).toBe(original.id);
+    expect(component.batchEditError).toBe('Số lô đã tồn tại.');
+    expect(original.batchNumber).toBe('WRONG');
+  });
+
+  it('prevents repeat saves and changing rows while a correction is saving', () => {
+    const original = batch('WRONG', '2031-07-01T00:00:00Z');
+    const pending = new Subject<BatchDto>();
+    products.renameBatch.and.returnValue(pending);
+    component.startRenameBatch(original);
+    component.editBatchNumber = 'CORRECT';
+    component.saveEditBatch(original);
+    component.saveEditBatch(original);
+    component.cancelEditBatch();
+    component.startEditBatch(batch('OTHER', original.expirationDate));
+    expect(products.renameBatch).toHaveBeenCalledTimes(1);
+    expect(component.editingBatchId).toBe(original.id);
+    expect(component.batchEditMode).toBe('number');
+    pending.complete();
+  });
+
+  it('does not open or submit a lot correction for staff', () => {
+    auth.isAdmin.and.returnValue(false);
+    const original = batch('WRONG', '2031-07-01T00:00:00Z');
+    component.startRenameBatch(original);
+    component.batchEditMode = 'number';
+    component.editBatchNumber = 'CORRECT';
+    component.saveEditBatch(original);
+    expect(component.editingBatchId).toBeNull();
+    expect(products.renameBatch).not.toHaveBeenCalled();
   });
 
 });

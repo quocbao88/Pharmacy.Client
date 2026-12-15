@@ -1,7 +1,7 @@
 import { Component, OnInit } from '@angular/core';
 import { CommonModule, formatDate } from '@angular/common';
 import { FormBuilder, FormGroup, Validators, ReactiveFormsModule, FormsModule } from '@angular/forms';
-import { ProductService, ProductDto, CreateProductRequest, CreateBatchRequest, StockMovementDto, StockReportItem } from '../../core/services/product.service';
+import { ProductService, ProductDto, BatchDto, CreateProductRequest, CreateBatchRequest, StockMovementDto, StockReportItem } from '../../core/services/product.service';
 import { AuthService } from '../../core/services/auth.service';
 import { OrderService, OrderDto } from '../../core/services/order.service';
 import { MedicineReportExportService, MedicineReportRow } from './medicine-report-export.service';
@@ -393,7 +393,10 @@ const DOSAGE_FORMS = ['Viên nén','Viên nang','Viên sủi','Siro','Dung dịc
                       </td>
                       <td class="text-center mono fw600">{{ b.currentQuantity }} {{ selectedProduct?.unit }}</td>
                       <td class="text-right">
-                        <button *ngIf="isAdmin()" (click)="startEditBatch(b)" class="btn btn-outline-primary btn-xs" style="margin-right: 0.25rem;">
+                        <button *ngIf="isAdmin()" (click)="startRenameBatch(b)" [disabled]="batchEditSaving" class="btn btn-outline-primary btn-xs" style="margin-right: 0.25rem;">
+                          <i class="fa-solid fa-pen"></i> Sửa số lô
+                        </button>
+                        <button *ngIf="isAdmin()" (click)="startEditBatch(b)" [disabled]="batchEditSaving" class="btn btn-outline-primary btn-xs" style="margin-right: 0.25rem;">
                           <i class="fa-solid fa-pen"></i> Điều chỉnh tồn
                         </button>
                         <button (click)="showStockHistory(b)" class="btn btn-secondary btn-xs">Biến động kho</button>
@@ -403,22 +406,28 @@ const DOSAGE_FORMS = ['Viên nén','Viên nang','Viên sủi','Siro','Dung dịc
                     <!-- Edit mode -->
                     <ng-container *ngIf="editingBatchId === b.id">
                       <td>
-                        <strong>{{ b.batchNumber }}</strong>
+                        <strong *ngIf="batchEditMode === 'stock'">{{ b.batchNumber }}</strong>
+                        <ng-container *ngIf="batchEditMode === 'number'">
+                          <input [(ngModel)]="editBatchNumber" [disabled]="batchEditSaving" maxlength="100" aria-label="Số lô mới" class="form-control form-control-xs font-mono" />
+                          <small class="form-hint">Số lô cũ: {{ b.batchNumber }}</small>
+                        </ng-container>
                       </td>
                       <td>
                         <span>{{ b.expirationDate | date:'dd/MM/yyyy' }}</span>
                       </td>
                       <td class="text-center">
-                        <input type="number" [(ngModel)]="editCurrentQuantity" min="0" class="form-control form-control-xs font-mono text-center" style="max-width: 100px; display: inline-block;" />
+                        <input *ngIf="batchEditMode === 'stock'" type="number" [(ngModel)]="editCurrentQuantity" [disabled]="batchEditSaving" min="0" class="form-control form-control-xs font-mono text-center" style="max-width: 100px; display: inline-block;" />
+                        <strong *ngIf="batchEditMode === 'number'" class="mono">{{ b.currentQuantity }}</strong>
                         <span class="small" style="margin-left: 0.25rem;">{{ selectedProduct?.unit }}</span>
                       </td>
                       <td class="text-right">
-                        <input [(ngModel)]="adjustmentReason" placeholder="Lý do: kiểm kê, hỏng, hết hạn..." aria-label="Lý do điều chỉnh" maxlength="500" class="form-control" />
-                        <p class="text-danger" role="alert" *ngIf="adjustmentError">{{ adjustmentError }}</p>
-                        <button (click)="saveEditBatch(b)" [disabled]="adjustmentSaving" class="btn btn-success btn-xs" style="margin-right: 0.25rem;">
+                        <input *ngIf="batchEditMode === 'stock'" [(ngModel)]="adjustmentReason" [disabled]="batchEditSaving" placeholder="Lý do: kiểm kê, hỏng, hết hạn..." aria-label="Lý do điều chỉnh" maxlength="500" class="form-control" />
+                        <small *ngIf="batchEditMode === 'number'" class="form-hint">Giữ nguyên tồn kho và hạn sử dụng. Thay đổi được ghi lịch sử.</small>
+                        <p class="text-danger" role="alert" *ngIf="batchEditError">{{ batchEditError }}</p>
+                        <button (click)="saveEditBatch(b)" [disabled]="batchEditSaving" class="btn btn-success btn-xs" style="margin-right: 0.25rem;">
                           <i class="fa-solid fa-check"></i> Lưu
                         </button>
-                        <button (click)="cancelEditBatch()" class="btn btn-secondary btn-xs">
+                        <button (click)="cancelEditBatch()" [disabled]="batchEditSaving" class="btn btn-secondary btn-xs">
                           <i class="fa-solid fa-xmark"></i> Hủy
                         </button>
                       </td>
@@ -510,7 +519,7 @@ const DOSAGE_FORMS = ['Viên nén','Viên nang','Viên sủi','Siro','Dung dịc
                       <span class="role-badge admin" style="font-size: 0.75rem;" *ngIf="log.action === 'Thêm mới'">
                         {{ log.action }}
                       </span>
-                      <span class="role-badge staff" style="font-size: 0.75rem;" *ngIf="log.action === 'Cập nhật'">
+                      <span class="role-badge staff" style="font-size: 0.75rem;" *ngIf="log.action === 'Cập nhật' || log.action === 'Sửa số lô'">
                         {{ log.action }}
                       </span>
                       <span class="role-badge" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2); font-size: 0.75rem;" *ngIf="log.action === 'Xóa'">
@@ -802,12 +811,13 @@ export class ProductsComponent implements OnInit {
   auditLogsList: any[] = [];
   batchesList: any[] = [];
   editingBatchId: string | null = null;
+  batchEditMode: 'stock' | 'number' = 'stock';
   editBatchNumber = '';
   editExpirationDate = '';
   editCurrentQuantity = 0;
   adjustmentReason = '';
-  adjustmentError = '';
-  adjustmentSaving = false;
+  batchEditError = '';
+  batchEditSaving = false;
   stockHistory: StockMovementDto[] = [];
   stockHistoryBatch = '';
   stockCoverage = '';
@@ -1018,7 +1028,14 @@ export class ProductsComponent implements OnInit {
     this.stockHistory = [];
     this.activeHistoryTab = 'batches'; // default to batches tab to show stock quantity
 
-    this.svc.getProductHistory(p.id).subscribe({
+    this.loadHistory(p.id);
+    this.loadBatches(p.id);
+
+    this.showHistoryModal = true;
+  }
+
+  private loadHistory(productId: string): void {
+    this.svc.getProductHistory(productId).subscribe({
       next: (res) => {
         this.historyList = res;
       },
@@ -1027,7 +1044,7 @@ export class ProductsComponent implements OnInit {
       }
     });
 
-    this.svc.getProductAuditLogs(p.id).subscribe({
+    this.svc.getProductAuditLogs(productId).subscribe({
       next: (res) => {
         this.auditLogsList = res;
       },
@@ -1035,10 +1052,6 @@ export class ProductsComponent implements OnInit {
         console.error('Không thể tải lịch sử sửa đổi.', err);
       }
     });
-
-    this.loadBatches(p.id);
-
-    this.showHistoryModal = true;
   }
 
   isExpired(dateStr: string): boolean {
@@ -1047,6 +1060,11 @@ export class ProductsComponent implements OnInit {
   }
 
   startEditBatch(b: any): void {
+    if (this.batchEditSaving || !this.isAdmin()) {
+      return;
+    }
+
+    this.batchEditMode = 'stock';
     this.editingBatchId = b.id;
     this.editBatchNumber = b.batchNumber;
     const date = new Date(b.expirationDate);
@@ -1056,32 +1074,85 @@ export class ProductsComponent implements OnInit {
     this.editExpirationDate = `${yyyy}-${mm}-${dd}`;
     this.editCurrentQuantity = b.currentQuantity;
     this.adjustmentReason = '';
-    this.adjustmentError = '';
+    this.batchEditError = '';
+  }
+
+  startRenameBatch(b: BatchDto): void {
+    if (this.batchEditSaving || !this.isAdmin()) {
+      return;
+    }
+
+    this.batchEditMode = 'number';
+    this.editingBatchId = b.id;
+    this.editBatchNumber = b.batchNumber;
+    this.batchEditError = '';
   }
 
   cancelEditBatch(): void {
+    if (this.batchEditSaving) {
+      return;
+    }
+
     this.editingBatchId = null;
   }
 
   saveEditBatch(b: any): void {
-    if (this.adjustmentSaving) return;
+    if (this.batchEditSaving || !this.isAdmin()) {
+      return;
+    }
+    if (this.batchEditMode === 'number') {
+      this.saveBatchNumber(b);
+      return;
+    }
+
     if (!Number.isSafeInteger(this.editCurrentQuantity) || this.editCurrentQuantity < 0 || this.adjustmentReason.trim().length < 3) {
-      this.adjustmentError = 'Nhập số lượng nguyên không âm và lý do ít nhất 3 ký tự.';
+      this.batchEditError = 'Nhập số lượng nguyên không âm và lý do ít nhất 3 ký tự.';
       return;
     }
     if (!confirm(`Điều chỉnh lô ${b.batchNumber}: ${b.currentQuantity} → ${this.editCurrentQuantity}. Lý do: ${this.adjustmentReason.trim()}`)) return;
-    this.adjustmentSaving = true;
+    this.batchEditSaving = true;
     this.svc.adjustStock(b.id, this.editCurrentQuantity, b.currentQuantity, this.adjustmentReason.trim()).subscribe({
       next: () => {
-        this.adjustmentSaving = false;
+        this.batchEditSaving = false;
         this.editingBatchId = null;
         this.loadBatches(b.productId);
         this.showStockHistory(b);
         this.load();
       },
       error: (error) => {
-        this.adjustmentSaving = false;
-        this.adjustmentError = error.error?.error || 'Không thể điều chỉnh. Tải lại số tồn và thử lại.';
+        this.batchEditSaving = false;
+        this.batchEditError = error.error?.error || 'Không thể điều chỉnh. Tải lại số tồn và thử lại.';
+      }
+    });
+  }
+
+  private saveBatchNumber(b: BatchDto): void {
+    const number = this.editBatchNumber.trim();
+    if (!number || number.length > 100) {
+      this.batchEditError = 'Số lô không được trống và tối đa 100 ký tự.';
+      return;
+    }
+    if (number === b.batchNumber) {
+      this.batchEditError = 'Số lô không thay đổi.';
+      return;
+    }
+
+    this.batchEditSaving = true;
+    this.batchEditError = '';
+    this.svc.renameBatch(b.id, number, b.batchNumber).subscribe({
+      next: (saved) => {
+        this.batchEditSaving = false;
+        this.editingBatchId = null;
+        if (this.stockHistoryBatch === b.batchNumber) {
+          this.stockHistoryBatch = saved.batchNumber;
+        }
+        this.loadBatches(b.productId);
+        this.loadHistory(b.productId);
+        this.load();
+      },
+      error: (error) => {
+        this.batchEditSaving = false;
+        this.batchEditError = error.error?.error || 'Không thể sửa số lô. Tải lại danh sách lô và thử lại.';
       }
     });
   }

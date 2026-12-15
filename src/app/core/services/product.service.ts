@@ -168,6 +168,13 @@ export class ProductService {
     });
   }
 
+  renameBatch(batchId: string, batchNumber: string, expectedBatchNumber: string): Observable<BatchDto> {
+    return this.http.patch<BatchDto>(`${API_BASE_URL}/api/inventory/batches/${batchId}/number`, {
+      batchNumber,
+      expectedBatchNumber
+    });
+  }
+
   getStockHistory(batchId: string): Observable<StockMovementDto[]> {
     return this.http.get<StockMovementDto[]>(`${API_BASE_URL}/api/inventory/batches/${batchId}/history`);
   }
