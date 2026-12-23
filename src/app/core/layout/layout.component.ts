@@ -64,7 +64,7 @@ import { AuthService } from '../services/auth.service';
           </button>
 
           <!-- Search box like TailAdmin -->
-          <div class="header-search">
+          <div class="header-search" *ngIf="!isInventoryPage">
             <i class="fa-solid fa-magnifying-glass search-icon"></i>
             <input type="text" placeholder="Type to search..." class="search-input" />
             <span class="search-shortcut">⌘K</span>
@@ -432,6 +432,10 @@ import { AuthService } from '../services/auth.service';
   `]
 })
 export class LayoutComponent implements OnInit, OnDestroy {
+  get isInventoryPage(): boolean {
+    return this.router.isActive('/products', { paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored' });
+  }
+
   themeTitle(): string {
     if (this.isDarkMode) {
       return 'Chuyển sang Chế độ sáng';
